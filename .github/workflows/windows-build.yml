@@ -1,0 +1,64 @@
+name: Windows DLL build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up CMake
+        uses: lukka/get-cmake@latest
+
+      - name: Download official SCS Telemetry SDK
+        shell: pwsh
+        run: |
+          $sdkZip = Join-Path $env:RUNNER_TEMP "scs_sdk_1_17.zip"
+          $sdkRoot = Join-Path $env:RUNNER_TEMP "scs_sdk"
+          Invoke-WebRequest `
+            -Uri "https://download.eurotrucksimulator2.com/scs_sdk_1_17.zip" `
+            -OutFile $sdkZip
+          Expand-Archive -LiteralPath $sdkZip -DestinationPath $sdkRoot -Force
+
+          $header = Get-ChildItem -Path $sdkRoot -Filter "scssdk.h" -Recurse |
+            Select-Object -First 1
+          if (-not $header) {
+            throw "scssdk.h was not found in the official SDK archive."
+          }
+
+          $includeDir = Join-Path $env:GITHUB_WORKSPACE "third_party/scs_sdk/include"
+          New-Item -ItemType Directory -Path $includeDir -Force | Out-Null
+          Copy-Item -Path (Join-Path $header.Directory.FullName "*") `
+            -Destination $includeDir -Recurse -Force
+
+          if (-not (Test-Path (Join-Path $includeDir "scssdk.h"))) {
+            throw "Could not place scssdk.h at third_party/scs_sdk/include."
+          }
+
+      - name: Configure x64 Release
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build DLL
+        run: cmake --build build --config Release --target ets2_truck_dirt
+
+      - name: Verify DLL
+        shell: pwsh
+        run: |
+          $dll = "build/out/ets2_truck_dirt.dll"
+          if (-not (Test-Path $dll)) {
+            throw "Build finished but $dll was not produced."
+          }
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: TruckDirt-Windows-x64
+          path: build/out/ets2_truck_dirt.dll
+          if-no-files-found: error
+          retention-days: 7
